@@ -1,12 +1,36 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { LeaderboardEntry } from "@/lib/types";
+import type { LeaderboardEntry, LeaderboardStorageMode } from "@/lib/types";
 import ObjectiveBackdrop from "./ObjectiveBackdrop";
+
+const LOCAL_BACKUP_KEY = "aniquila_bebes_local_leaderboard";
 
 interface LeaderboardViewProps {
   onBackToMenu: () => void;
   onPlay: () => void;
+}
+
+function mergeLocalBackup(serverEntries: LeaderboardEntry[]): LeaderboardEntry[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_BACKUP_KEY);
+    if (!raw) return serverEntries;
+    const localList = JSON.parse(raw) as LeaderboardEntry[];
+    if (!Array.isArray(localList)) return serverEntries;
+
+    const byId = new Map<string, LeaderboardEntry>();
+    for (const entry of serverEntries) byId.set(entry.id, entry);
+    for (const entry of localList) {
+      if (entry && typeof entry.id === "string" && !byId.has(entry.id)) {
+        byId.set(entry.id, entry);
+      }
+    }
+    return [...byId.values()]
+      .sort((a, b) => b.score - a.score || b.exterminated - a.exterminated)
+      .slice(0, 25);
+  } catch {
+    return serverEntries;
+  }
 }
 
 export default function LeaderboardView({
@@ -14,6 +38,8 @@ export default function LeaderboardView({
   onPlay,
 }: LeaderboardViewProps) {
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
+  const [storageMode, setStorageMode] =
+    useState<LeaderboardStorageMode>("redis");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,13 +52,19 @@ export default function LeaderboardView({
         const res = await fetch("/api/leaderboard", { cache: "no-store" });
         const data = (await res.json()) as {
           entries?: LeaderboardEntry[];
+          storage?: LeaderboardStorageMode;
+          persistent?: boolean;
           error?: string;
         };
         if (!res.ok) {
           throw new Error(data.error ?? "No se pudo cargar el leaderboard.");
         }
         if (!cancelled) {
-          setEntries(data.entries ?? []);
+          const serverList = data.entries ?? [];
+          setStorageMode(data.storage ?? "file");
+          setEntries(
+            data.persistent === false ? mergeLocalBackup(serverList) : serverList,
+          );
         }
       } catch (err) {
         if (!cancelled) {
@@ -81,6 +113,15 @@ export default function LeaderboardView({
             </button>
           </div>
         </div>
+
+        {storageMode === "ephemeral" && (
+          <p className="mb-4 border-2 border-amber-500 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
+            Modo temporal activo en Vercel: conectá{" "}
+            <span className="underline">Upstash Redis / Vercel KV</span> en tu
+            proyecto de Vercel para compartir el ranking global entre todos los
+            jugadores.
+          </p>
+        )}
 
         {loading ? (
           <p className="py-10 text-center text-base font-bold text-zinc-700">

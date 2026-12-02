@@ -1,4 +1,9 @@
-import type { BabyEntity, HitEffect, SwatterState } from "./types";
+import type {
+  BabyEntity,
+  BabyVariant,
+  HitEffect,
+  SwatterState,
+} from "./types";
 
 const SKIN_PINK = "#ffcaf5";
 const SHIRT_RED = "#b50b00";
@@ -6,9 +11,59 @@ const PANTS_BLUE = "#0038b8";
 const SWATTER_BROWN = "#a84100";
 const SWATTER_DARK = "#1c1c1c";
 
+export type BabySpriteSource = HTMLImageElement | HTMLCanvasElement;
+
 export interface BabySprites {
-  crawl: HTMLImageElement | null;
-  cry: HTMLImageElement | null;
+  crawlVariants: Record<BabyVariant, BabySpriteSource | null>;
+  cryVariants: Record<BabyVariant, BabySpriteSource | null>;
+}
+
+const VARIANT_PALETTES: Record<
+  Exclude<BabyVariant, 0>,
+  { skin: [number, number, number]; shirt: [number, number, number] }
+> = {
+  1: { skin: [255, 224, 212], shirt: [230, 26, 85] }, // Peach skin + hot-pink vest (00:02)
+  2: { skin: [255, 208, 181], shirt: [235, 46, 0] }, // Warm peach + orange-red vest (00:09)
+};
+
+export function createRecoloredBabyVariant(
+  img: HTMLImageElement,
+  variant: Exclude<BabyVariant, 0>,
+): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return canvas;
+
+  ctx.drawImage(img, 0, 0);
+  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const data = imageData.data;
+  const target = VARIANT_PALETTES[variant];
+
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 20) continue;
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+
+    // Pink skin pixels (high R & B, lower G)
+    if (r > 195 && b > 175 && r > g + 15 && b > g + 10) {
+      const lum = (r + g + b) / (255 + 202 + 245);
+      data[i] = Math.min(255, Math.round(target.skin[0] * lum));
+      data[i + 1] = Math.min(255, Math.round(target.skin[1] * lum));
+      data[i + 2] = Math.min(255, Math.round(target.skin[2] * lum));
+    } else if (r > 110 && g < 55 && b < 55) {
+      // Red shirt pixels
+      const lum = r / 180;
+      data[i] = Math.min(255, Math.round(target.shirt[0] * lum));
+      data[i + 1] = Math.min(255, Math.round(target.shirt[1] * lum));
+      data[i + 2] = Math.min(255, Math.round(target.shirt[2] * lum));
+    }
+  }
+
+  ctx.putImageData(imageData, 0, 0);
+  return canvas;
 }
 
 export interface BabyScreenRect {
@@ -26,9 +81,13 @@ export function getBabyScreenTransform(
 ): BabyScreenRect {
   const horizonY = height * 0.6;
   const clampedZ = Math.max(0, Math.min(1.15, baby.z));
-  const viewportUnit = Math.max(0.75, height / 574);
   const perspective = Math.pow(clampedZ, 1.42);
-  const scale = (0.15 + perspective * 1.08) * viewportUnit;
+
+  // Scale proportional to viewport height: ~11% height at horizon -> ~55% height in foreground
+  const baseUnit = height / 287;
+  const minScaleFactor = 0.11;
+  const maxScaleFactor = 0.55;
+  const scale = baseUnit * (minScaleFactor + perspective * (maxScaleFactor - minScaleFactor));
 
   // Babies fan outward slightly as they get closer (perspective)
   const spreadFactor = 0.42 + perspective * 0.72;
@@ -38,10 +97,10 @@ export function getBabyScreenTransform(
       : 0;
   const centerX = width * 0.5 + baby.laneX * width * spreadFactor + wobble;
 
-  // Anchor climbs down from horizon toward foreground bottom (matching Image 1 & 2)
-  const groundSpan = height - horizonY;
-  const centerY =
-    horizonY + 14 + perspective * Math.max(36, groundSpan - 138 * viewportUnit);
+  // Start cleanly right on the horizon line and advance to foreground bottom
+  const startY = horizonY - height * minScaleFactor * 0.18;
+  const endY = height - height * maxScaleFactor * 0.44;
+  const centerY = startY + perspective * (endY - startY);
 
   return {
     centerX,
@@ -56,6 +115,7 @@ export function drawBackground(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
+  elapsedTime = 0,
 ) {
   const horizonY = height * 0.6;
 
@@ -67,9 +127,23 @@ export function drawBackground(
   ctx.fillStyle = skyGrad;
   ctx.fillRect(0, 0, width, horizonY + 10);
 
-  // Neon magenta/pink clouds on left & right (matching Images 1 & 2)
-  drawNeonCloud(ctx, width * 0.08, height * 0.25, width * 0.26, height * 0.16);
-  drawNeonCloud(ctx, width * 0.94, height * 0.31, width * 0.22, height * 0.14);
+  // Drifting neon magenta/pink clouds matching Juego.mp4
+  const drift1 = ((0.08 + elapsedTime * 0.032) % 1.36) - 0.18;
+  const drift2 = ((0.88 - elapsedTime * 0.024) % 1.36 + 1.36) % 1.36 - 0.18;
+  drawNeonCloud(
+    ctx,
+    width * drift1,
+    height * 0.25,
+    width * 0.26,
+    height * 0.16,
+  );
+  drawNeonCloud(
+    ctx,
+    width * drift2,
+    height * 0.31,
+    width * 0.22,
+    height * 0.14,
+  );
 
   // Green ground gradient
   const groundGrad = ctx.createLinearGradient(0, horizonY, 0, height);
@@ -124,37 +198,49 @@ export function drawBaby(
   sprites?: BabySprites,
 ) {
   const rect = getBabyScreenTransform(baby, width, height);
+
+  ctx.save();
   if (baby.state === "crying") {
-    if (sprites?.cry && sprites.cry.complete && sprites.cry.naturalWidth > 0) {
-      drawCryingBabySprite(ctx, baby, rect, sprites.cry);
+    const crySprite =
+      sprites?.cryVariants[baby.variant] ?? sprites?.cryVariants[0] ?? null;
+    if (crySprite) {
+      drawCryingBabySprite(ctx, baby, rect, crySprite);
+      ctx.restore();
       return;
     }
     drawCryingBaby(ctx, baby, rect);
   } else {
-    if (
-      sprites?.crawl &&
-      sprites.crawl.complete &&
-      sprites.crawl.naturalWidth > 0
-    ) {
-      drawCrawlingBabySprite(ctx, baby, rect, sprites.crawl);
+    const crawlSprite =
+      sprites?.crawlVariants[baby.variant] ?? sprites?.crawlVariants[0] ?? null;
+    if (crawlSprite) {
+      drawCrawlingBabySprite(ctx, baby, rect, crawlSprite);
+      ctx.restore();
       return;
     }
     drawCrawlingBaby(ctx, baby, rect);
   }
+  ctx.restore();
+}
+
+function getSpriteSize(src: BabySpriteSource): { w: number; h: number } {
+  if (src instanceof HTMLImageElement) {
+    return { w: src.naturalWidth, h: src.naturalHeight };
+  }
+  return { w: src.width, h: src.height };
 }
 
 function drawCrawlingBabySprite(
   ctx: CanvasRenderingContext2D,
   baby: BabyEntity,
   rect: BabyScreenRect,
-  img: HTMLImageElement,
+  img: BabySpriteSource,
 ) {
   const { centerX, centerY, scale } = rect;
   const crawl = Math.sin(baby.wobblePhase * 2.2 + baby.z * 26);
   const bob = Math.abs(crawl) * 6;
   const tilt = crawl * 0.045;
-  const w = img.naturalWidth;
-  const h = img.naturalHeight;
+  const { w, h } = getSpriteSize(img);
+  if (w === 0 || h === 0) return;
 
   ctx.save();
   ctx.translate(centerX, centerY - bob * scale);
@@ -176,32 +262,45 @@ function drawCryingBabySprite(
   ctx: CanvasRenderingContext2D,
   baby: BabyEntity,
   rect: BabyScreenRect,
-  img: HTMLImageElement,
+  img: BabySpriteSource,
 ) {
   const { centerX, centerY, scale } = rect;
-  const progress = 1 - Math.max(0, baby.cryTimer) / 0.75;
-  const shakeX = Math.sin(progress * 44) * 6;
-  const popScale = scale * (1 + Math.sin(progress * Math.PI) * 0.12);
-  const fadeAlpha = baby.cryTimer < 0.16 ? Math.max(0, baby.cryTimer / 0.16) : 1;
-  const w = img.naturalWidth;
-  const h = img.naturalHeight;
+  const progress = 1 - Math.max(0, baby.cryTimer) / 0.85;
+  const shakeX = Math.sin(progress * 44) * 5;
+  // Brief recoil up, then slides down while crying like Juego.mp4 (00:03 & 00:10)
+  const slideY =
+    progress < 0.22
+      ? -Math.sin((progress / 0.22) * Math.PI) * 14
+      : Math.pow((progress - 0.22) / 0.78, 1.35) * 165;
+  const popScale = scale * (1 + Math.sin(Math.min(1, progress * 2) * Math.PI) * 0.1);
+  const fadeAlpha = baby.cryTimer < 0.18 ? Math.max(0, baby.cryTimer / 0.18) : 1;
+  const { w, h } = getSpriteSize(img);
+  if (w === 0 || h === 0) return;
 
   ctx.save();
   ctx.globalAlpha = fadeAlpha;
-  ctx.translate(centerX + shakeX, centerY - progress * 22 * scale);
+  ctx.translate(centerX + shakeX, centerY + slideY * scale);
   ctx.scale(popScale, popScale);
   ctx.drawImage(img, -w / 2, -h / 2, w, h);
 
-  // Glowing "GREAT!" callout above baby head (matching Image 1)
-  ctx.font = "900 40px Arial, Impact, sans-serif";
+  // Glowing "GREAT!" / "PERFECT!" / "EXCELLENT" callout above baby head (matching Juego.mp4)
+  ctx.font = "900 42px Arial, Impact, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "bottom";
   ctx.shadowColor = "#ff00cc";
   ctx.shadowBlur = 18;
   ctx.fillStyle = "#e60000";
-  ctx.fillText(baby.callout, -6, -h / 2 - 14);
+  ctx.fillText(baby.callout, -4, -h / 2 - 14);
   ctx.shadowBlur = 6;
-  ctx.fillText(baby.callout, -6, -h / 2 - 14);
+  ctx.fillText(baby.callout, -4, -h / 2 - 14);
+
+  if (baby.bonusText) {
+    ctx.font = "900 22px Arial, sans-serif";
+    ctx.shadowColor = "#000000";
+    ctx.shadowBlur = 4;
+    ctx.fillStyle = "#35ff35";
+    ctx.fillText(baby.bonusText, w * 0.34, -h * 0.12);
+  }
 
   ctx.restore();
 }
@@ -543,21 +642,20 @@ export function drawHitEffects(
   for (const fx of effects) {
     const t = fx.age / fx.duration;
     const alpha = Math.max(0, 1 - t);
-    const radius = 20 + t * 65;
+    const radius = 34 + t * 76;
 
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = "#ffff00";
-    ctx.lineWidth = 4 * (1 - t * 0.5);
-    ctx.beginPath();
-    ctx.arc(fx.x, fx.y, radius, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.lineCap = "round";
+    ctx.lineWidth = 7 * (1 - t * 0.4);
 
-    // Comic impact rays
-    for (let i = 0; i < 8; i++) {
-      const angle = (Math.PI * 2 * i) / 8 + 0.2;
-      const r1 = radius * 0.55;
-      const r2 = radius * 1.15;
+    // Chunky yellow comic slap dashes radiating outward (matching f_040.png)
+    const count = 12;
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * 2 * i) / count + ((fx.id + i) % 3) * 0.12;
+      const r1 = radius * (0.55 + ((i * 7) % 3) * 0.08);
+      const r2 = radius * (1.02 + ((i * 5) % 4) * 0.1);
       ctx.beginPath();
       ctx.moveTo(fx.x + Math.cos(angle) * r1, fx.y + Math.sin(angle) * r1);
       ctx.lineTo(fx.x + Math.cos(angle) * r2, fx.y + Math.sin(angle) * r2);
@@ -702,10 +800,12 @@ export function drawHud(
   width: number,
   score: number,
   exterminated: number,
+  hudFlashTimer = 0,
 ) {
   ctx.save();
+  const flashing = hudFlashTimer > 0;
 
-  // Top-left: small flyswatter icon + "= <score>" in bright red
+  // Top-left: small flyswatter icon + "= <score>" in bright red (flashes white on hit)
   const leftX = 28;
   const topY = 24;
   drawMiniSwatterIcon(ctx, leftX, topY);
@@ -717,10 +817,10 @@ export function drawHud(
   ctx.shadowBlur = 4;
   ctx.shadowOffsetX = 1;
   ctx.shadowOffsetY = 1;
-  ctx.fillStyle = "#ff1f1f";
+  ctx.fillStyle = flashing ? "#ffffff" : "#ff1f1f";
   ctx.fillText(`= ${score}`, leftX + 36, topY + 13);
 
-  // Top-right: cute sitting baby icon + "/ <exterminated>" in bright green
+  // Top-right: cute sitting baby icon + "/ <exterminated>" in bright green (flashes red on hit)
   const countText = `/ ${exterminated}`;
   ctx.font = "bold 28px Arial, sans-serif";
   const textW = ctx.measureText(countText).width;
@@ -729,7 +829,7 @@ export function drawHud(
 
   drawMiniBabyIcon(ctx, iconCenterX, topY + 14);
 
-  ctx.fillStyle = "#24ff24";
+  ctx.fillStyle = flashing ? "#ff1f44" : "#24ff24";
   ctx.textAlign = "right";
   ctx.fillText(countText, width - rightMargin, topY + 14);
 

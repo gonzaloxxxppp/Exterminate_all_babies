@@ -1,30 +1,9 @@
 [
   {
-    "id": "b21a2ab8-d75c-44b1-99fb-c723a6ee2492",
+    "id": "8545b496-4d8c-4817-a5d7-14fd82e9c755",
     "username": "Rubik",
-    "score": 205315,
-    "exterminated": 546,
-    "createdAt": "2026-12-01T22:48:24.665Z"
-  },
-  {
-    "id": "118e8a05-2dd9-4143-929f-fb8cf2b784e1",
-    "username": "Rubik",
-    "score": 130740,
-    "exterminated": 364,
-    "createdAt": "2026-12-01T22:17:54.020Z"
-  },
-  {
-    "id": "12317a4c-d359-46ca-9639-19b2915a6a80",
-    "username": "Lauty",
-    "score": 34793,
-    "exterminated": 109,
-    "createdAt": "2026-12-01T22:26:24.730Z"
-  },
-  {
-    "id": "4fb83e9a-146c-46a3-94be-413b58c9d5be",
-    "username": "a",
-    "score": 6262,
-    "exterminated": 20,
-    "createdAt": "2026-12-01T22:21:07.693Z"
+    "score": 26585,
+    "exterminated": 55,
+    "createdAt": "2026-12-01T23:28:16.029Z"
   }
 ]

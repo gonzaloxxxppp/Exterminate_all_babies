@@ -6,6 +6,8 @@ export interface LeaderboardEntry {
   createdAt: string;
 }
 
+export type LeaderboardStorageMode = "redis" | "file" | "ephemeral";
+
 export type GameScreen = "menu" | "playing" | "gameover" | "leaderboard";
 
 export interface GameResult {

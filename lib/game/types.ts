@@ -1,3 +1,5 @@
+export type BabyVariant = 0 | 1 | 2;
+
 export interface BabyEntity {
   id: number;
   /** Horizontal normalized anchor around center (-0.42 to +0.42 of canvas width) */
@@ -9,12 +11,16 @@ export interface BabyEntity {
   /** Subtle horizontal wobble phase */
   wobblePhase: number;
   wobbleAmp: number;
+  /** Color palette variant matching video frames (pink/red, peach/pink, peach/orange) */
+  variant: BabyVariant;
   /** Current state */
   state: "crawling" | "crying";
   /** Remaining time in crying state before disappearing */
   cryTimer: number;
   /** Floating callout word when hit */
   callout: string;
+  /** Optional bonus label (e.g. "Bonus (+100)") */
+  bonusText?: string;
 }
 
 export interface HitEffect {

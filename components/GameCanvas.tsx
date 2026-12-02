@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   type BabySprites,
+  createRecoloredBabyVariant,
   drawBaby,
   drawBackground,
   drawFlyswatter,
@@ -12,14 +13,19 @@ import {
   getBabyScreenTransform,
 } from "@/lib/game/renderer";
 import { soundManager } from "@/lib/game/sound";
-import type { BabyEntity, HitEffect, SwatterState } from "@/lib/game/types";
+import type {
+  BabyEntity,
+  BabyVariant,
+  HitEffect,
+  SwatterState,
+} from "@/lib/game/types";
 import type { GameResult } from "@/lib/types";
 
 interface GameCanvasProps {
   onGameOver: (result: GameResult) => void;
 }
 
-const CALLOUTS = ["GREAT!", "GREAT!", "GREAT!", "SMASH!", "EXTERMINATED!"];
+const CALLOUTS = ["PERFECT!", "GREAT!", "EXCELLENT", "GREAT!"];
 
 export default function GameCanvas({ onGameOver }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -40,14 +46,32 @@ export default function GameCanvas({ onGameOver }: GameCanvasProps) {
     let height = window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    const crawlImg = new Image();
-    crawlImg.src = "/sprites/baby-crawl.png";
-    const cryImg = new Image();
-    cryImg.src = "/sprites/baby-cry.png";
     const sprites: BabySprites = {
-      crawl: crawlImg,
-      cry: cryImg,
+      crawlVariants: { 0: null, 1: null, 2: null },
+      cryVariants: { 0: null, 1: null, 2: null },
     };
+
+    const crawlImg = new Image();
+    crawlImg.onload = () => {
+      sprites.crawlVariants[0] = crawlImg;
+      sprites.crawlVariants[1] = createRecoloredBabyVariant(crawlImg, 1);
+      sprites.crawlVariants[2] = createRecoloredBabyVariant(crawlImg, 2);
+    };
+    crawlImg.src = "/sprites/baby-crawl.png";
+
+    const cryImg = new Image();
+    cryImg.onload = () => {
+      sprites.cryVariants[0] = cryImg;
+      sprites.cryVariants[1] = createRecoloredBabyVariant(cryImg, 1);
+      sprites.cryVariants[2] = createRecoloredBabyVariant(cryImg, 2);
+    };
+    cryImg.src = "/sprites/baby-cry.png";
+
+    // Start "Exterminate all babies" intro voice + arcade piano loop after voice finishes
+    soundManager.playIntroVoice();
+    const musicStartTimeout = window.setTimeout(() => {
+      soundManager.startMusic();
+    }, 1600);
 
     const resize = () => {
       width = window.innerWidth;
@@ -74,16 +98,26 @@ export default function GameCanvas({ onGameOver }: GameCanvasProps) {
     let score = 0;
     let exterminated = 0;
     let combo = 0;
-    let spawnTimer = 0.25;
+    let spawnTimer = 0.35;
     let crySubtitleTimer = 0;
+    let hudFlashTimer = 0;
+    let giggleCooldown = 1.6;
+    let elapsedTime = 0;
     let loseSequenceTimer = -1;
     let gameEnded = false;
 
-    const spawnBaby = () => {
-      const difficulty = Math.min(1, exterminated / 45);
-      const speed = 0.125 + difficulty * 0.165 + Math.random() * 0.04;
-      const laneX = (Math.random() * 2 - 1) * 0.4;
-      const wobbleAmp = difficulty > 0.2 ? (12 + difficulty * 24) : 4;
+    const spawnBaby = (forcedLaneX?: number) => {
+      const progress = Math.min(1, exterminated / 100);
+      const overdrive = Math.min(0.35, Math.max(0, (exterminated - 100) / 140));
+      const speed =
+        0.135 +
+        Math.pow(progress, 0.85) * 0.22 +
+        overdrive * 0.12 +
+        Math.random() * 0.055;
+      const laneX =
+        forcedLaneX ?? (Math.random() * 2 - 1) * 0.41;
+      const wobbleAmp = progress > 0.15 ? 10 + progress * 30 : 4;
+      const variant = Math.floor(Math.random() * 3) as BabyVariant;
 
       babies.push({
         id: nextId++,
@@ -92,10 +126,18 @@ export default function GameCanvas({ onGameOver }: GameCanvasProps) {
         speed,
         wobblePhase: Math.random() * Math.PI * 2,
         wobbleAmp,
+        variant,
         state: "crawling",
         cryTimer: 0,
         callout: "GREAT!",
       });
+
+      if (giggleCooldown <= 0) {
+        soundManager.playBabyGiggle();
+        giggleCooldown = 1.9 + Math.random() * 1.7;
+      }
+
+      return laneX;
     };
 
     const handlePointerMove = (e: PointerEvent) => {
@@ -136,25 +178,33 @@ export default function GameCanvas({ onGameOver }: GameCanvasProps) {
 
       if (hitBaby) {
         hitBaby.state = "crying";
-        hitBaby.cryTimer = 0.75;
+        hitBaby.cryTimer = 0.85;
         combo += 1;
+
+        const isFastHit = hitBaby.z < 0.48;
+        const callout = isFastHit
+          ? "EXCELLENT"
+          : CALLOUTS[Math.floor(Math.random() * CALLOUTS.length)];
+        const bonusPoints = callout === "EXCELLENT" || combo >= 3 ? 100 : 0;
+
         const basePoints = 150 + Math.round((1 - Math.min(1, hitBaby.z)) * 100);
         const comboBonus = Math.min(combo - 1, 10) * 25;
-        score += basePoints + comboBonus;
+        score += basePoints + comboBonus + bonusPoints;
         exterminated += 1;
 
         hitBaby.callout =
-          combo >= 5 && combo % 5 === 0
-            ? `GREAT! x${combo}`
-            : CALLOUTS[Math.floor(Math.random() * CALLOUTS.length)];
+          combo >= 5 && combo % 5 === 0 ? `${callout} x${combo}` : callout;
+        hitBaby.bonusText =
+          bonusPoints > 0 ? `Bonus (+${bonusPoints})` : undefined;
 
         crySubtitleTimer = 0.85;
+        hudFlashTimer = 0.22;
         hitEffects.push({
           id: nextId++,
           x: swatter.x,
           y: swatter.y,
           age: 0,
-          duration: 0.25,
+          duration: 0.28,
         });
         soundManager.playHitAndCry();
       } else {
@@ -172,25 +222,46 @@ export default function GameCanvas({ onGameOver }: GameCanvasProps) {
     const tick = (now: number) => {
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
+      elapsedTime += dt;
 
       if (loseSequenceTimer >= 0) {
         loseSequenceTimer -= dt;
         if (loseSequenceTimer <= 0 && !gameEnded) {
           gameEnded = true;
+          soundManager.stopMusic();
           onGameOverRef.current({ score, exterminated });
           return;
         }
       } else {
-        // Spawn pacing scales smoothly with exterminated count
         spawnTimer -= dt;
+        giggleCooldown -= dt;
         if (spawnTimer <= 0) {
-          spawnBaby();
-          const difficulty = Math.min(1, exterminated / 50);
-          const baseInterval = 1.35 - difficulty * 0.88;
-          spawnTimer = Math.max(0.38, baseInterval + (Math.random() * 0.35 - 0.15));
+          const firstLane = spawnBaby();
+          const progress = Math.min(1, exterminated / 100);
+          const overdrive = Math.min(
+            0.35,
+            Math.max(0, (exterminated - 100) / 140),
+          );
+
+          // Starting around baby 20, occasional double spawns in an opposite lane
+          const doubleChance =
+            exterminated >= 20 ? 0.1 + progress * 0.28 : 0;
+          if (Math.random() < doubleChance) {
+            const secondLane =
+              firstLane >= 0
+                ? -0.15 - Math.random() * 0.26
+                : 0.15 + Math.random() * 0.26;
+            spawnBaby(secondLane);
+          }
+
+          const baseInterval =
+            1.15 - Math.pow(progress, 0.85) * 0.83 - overdrive * 0.08;
+          spawnTimer = Math.max(
+            0.26,
+            baseInterval + (Math.random() * 0.18 - 0.08),
+          );
         }
 
-        // Update babies
         for (let i = babies.length - 1; i >= 0; i--) {
           const baby = babies[i];
           if (baby.state === "crawling") {
@@ -210,12 +281,14 @@ export default function GameCanvas({ onGameOver }: GameCanvasProps) {
         }
       }
 
-      // Update timers & effects
       if (swatter.swatTimer > 0) {
         swatter.swatTimer = Math.max(0, swatter.swatTimer - dt);
       }
       if (crySubtitleTimer > 0) {
         crySubtitleTimer = Math.max(0, crySubtitleTimer - dt);
+      }
+      if (hudFlashTimer > 0) {
+        hudFlashTimer = Math.max(0, hudFlashTimer - dt);
       }
       for (let i = hitEffects.length - 1; i >= 0; i--) {
         hitEffects[i].age += dt;
@@ -236,9 +309,8 @@ export default function GameCanvas({ onGameOver }: GameCanvasProps) {
         );
       }
 
-      drawBackground(ctx, width, height);
+      drawBackground(ctx, width, height, elapsedTime);
 
-      // Draw far-to-near (crawling behind, crying in front)
       const sortedBabies = [...babies].sort((a, b) => a.z - b.z);
       for (const baby of sortedBabies) {
         drawBaby(ctx, baby, width, height, sprites);
@@ -246,7 +318,7 @@ export default function GameCanvas({ onGameOver }: GameCanvasProps) {
 
       drawHitEffects(ctx, hitEffects);
       drawFlyswatter(ctx, swatter, width, height);
-      drawHud(ctx, width, score, exterminated);
+      drawHud(ctx, width, score, exterminated, hudFlashTimer);
 
       if (crySubtitleTimer > 0) {
         drawSubtitle(ctx, width, height, "*Cries in baby*");
@@ -266,6 +338,8 @@ export default function GameCanvas({ onGameOver }: GameCanvasProps) {
 
     return () => {
       cancelAnimationFrame(rafId);
+      window.clearTimeout(musicStartTimeout);
+      soundManager.stopMusic();
       window.removeEventListener("resize", resize);
       canvas.removeEventListener("pointermove", handlePointerMove);
       canvas.removeEventListener("pointerdown", handlePointerDown);
@@ -275,6 +349,9 @@ export default function GameCanvas({ onGameOver }: GameCanvasProps) {
   const toggleMute = () => {
     const next = !muted;
     soundManager.setMuted(next);
+    if (!next) {
+      soundManager.startMusic();
+    }
     setMuted(next);
   };
 

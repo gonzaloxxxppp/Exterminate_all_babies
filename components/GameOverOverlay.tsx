@@ -1,8 +1,22 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import type { GameResult } from "@/lib/types";
+import type { GameResult, LeaderboardEntry } from "@/lib/types";
 import ObjectiveBackdrop from "./ObjectiveBackdrop";
+
+const LOCAL_BACKUP_KEY = "aniquila_bebes_local_leaderboard";
+
+function saveLocalBackup(entry: LeaderboardEntry) {
+  try {
+    const raw = localStorage.getItem(LOCAL_BACKUP_KEY);
+    const list = raw ? (JSON.parse(raw) as LeaderboardEntry[]) : [];
+    const next = Array.isArray(list) ? [...list, entry] : [entry];
+    next.sort((a, b) => b.score - a.score || b.exterminated - a.exterminated);
+    localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify(next.slice(0, 25)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 interface GameOverOverlayProps {
   result: GameResult;
@@ -42,10 +56,18 @@ export default function GameOverOverlay({
           exterminated: result.exterminated,
         }),
       });
-      const data = (await res.json()) as { rank?: number; error?: string };
+      const data = (await res.json()) as {
+        entry?: LeaderboardEntry;
+        rank?: number;
+        persistent?: boolean;
+        error?: string;
+      };
       if (!res.ok) {
         setError(data.error ?? "No se pudo guardar el puntaje.");
         return;
+      }
+      if (!data.persistent && data.entry) {
+        saveLocalBackup(data.entry);
       }
       setSavedRank(data.rank ?? 1);
     } catch {

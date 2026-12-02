@@ -1,15 +1,19 @@
 import { NextResponse } from "next/server";
 import { addLeaderboardEntry, readLeaderboard } from "@/lib/leaderboard-store";
 
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate",
+};
+
 export async function GET() {
   try {
-    const entries = await readLeaderboard(25);
-    return NextResponse.json({ entries });
+    const data = await readLeaderboard(25);
+    return NextResponse.json(data, { headers: NO_STORE_HEADERS });
   } catch (err) {
     console.error("Failed to read leaderboard:", err);
     return NextResponse.json(
       { error: "No se pudo cargar el leaderboard." },
-      { status: 500 },
+      { status: 500, headers: NO_STORE_HEADERS },
     );
   }
 }
@@ -23,7 +27,7 @@ export async function POST(request: Request) {
     if (username.length < 1) {
       return NextResponse.json(
         { error: "Ingresá un nombre de usuario válido." },
-        { status: 400 },
+        { status: 400, headers: NO_STORE_HEADERS },
       );
     }
 
@@ -38,7 +42,7 @@ export async function POST(request: Request) {
     ) {
       return NextResponse.json(
         { error: "Puntaje inválido." },
-        { status: 400 },
+        { status: 400, headers: NO_STORE_HEADERS },
       );
     }
 
@@ -48,12 +52,15 @@ export async function POST(request: Request) {
       exterminated: Math.floor(exterminated),
     });
 
-    return NextResponse.json(result, { status: 201 });
+    return NextResponse.json(result, {
+      status: 201,
+      headers: NO_STORE_HEADERS,
+    });
   } catch (err) {
     console.error("Failed to save leaderboard entry:", err);
     return NextResponse.json(
       { error: "No se pudo guardar el puntaje." },
-      { status: 500 },
+      { status: 500, headers: NO_STORE_HEADERS },
     );
   }
 }
